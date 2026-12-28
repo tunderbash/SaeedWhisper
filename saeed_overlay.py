@@ -42,6 +42,7 @@ _COLORS = {
     DONE: ("#30A46C", "#8CE3B8", "#145235"),
     ERROR: ("#D93A3A", "#FF9B9B", "#6E1717"),
     PAUSED: ("#3E63DD", "#9FB4FF", "#1E3478"),
+    IDLE: ("#4B5563", "#8B95A5", "#28303B"),
 }
 
 
@@ -52,12 +53,14 @@ class SaeedOverlay:
         margin_bottom: int = 96,
         enabled: bool = True,
         on_toggle=None,
+        on_quit=None,
         pos_file: str | os.PathLike | None = None,
     ):
         self.size = size
         self.margin_bottom = margin_bottom
         self.enabled = enabled
         self.on_toggle = on_toggle
+        self.on_quit = on_quit
         self.pos_file = Path(pos_file) if pos_file else None
         self.root = None
         self.canvas = None
@@ -72,6 +75,7 @@ class SaeedOverlay:
         self._items: list[int] = []
         self._drag: dict | None = None
         self._pos: tuple[int, int] | None = None
+        self._close_box: tuple[float, float, float] | None = None
         if self.enabled:
             self._build()
 
@@ -163,13 +167,33 @@ class SaeedOverlay:
         root.bind("<ButtonPress-1>", self._on_press)
         root.bind("<B1-Motion>", self._on_motion)
         root.bind("<ButtonRelease-1>", self._on_release)
+        # کلیک راست: منوی کوچک برای خروج (وقتی پنجرهٔ کنسول نیست)
+        canvas.bind("<ButtonPress-3>", self._show_menu)
+        root.bind("<ButtonPress-3>", self._show_menu)
+        self._menu = None
         self.root = root
         self.canvas = canvas
         self._state = IDLE
 
+    def _in_close(self, event) -> bool:
+        """آیا کلیک روی دکمهٔ ضربدر (گوشهٔ بالا-راست آیکون) بود؟"""
+        r = self._close_box
+        if r is None or self.root is None:
+            return False
+        x = getattr(event, "x", None)
+        y = getattr(event, "y", None)
+        if x is None or y is None:
+            x = getattr(event, "x_root", 0) - self.root.winfo_rootx()
+            y = getattr(event, "y_root", 0) - self.root.winfo_rooty()
+        cx, cy, rad = r
+        return (x - cx) ** 2 + (y - cy) ** 2 <= rad * rad
+
     # --------------------------------------------------- کلیک و جابه‌جایی (drag)
     def _on_press(self, event) -> None:
         if self.root is None:
+            return
+        if self._in_close(event):
+            self._drag = {"close": True}
             return
         self._drag = {
             "sx": event.x_root,
@@ -181,7 +205,7 @@ class SaeedOverlay:
 
     def _on_motion(self, event) -> None:
         d = self._drag
-        if d is None or self.root is None:
+        if d is None or self.root is None or d.get("close"):
             return
         dx = event.x_root - d["sx"]
         dy = event.y_root - d["sy"]
@@ -200,6 +224,11 @@ class SaeedOverlay:
         self._drag = None
         if d is None or self.root is None:
             return
+        if d.get("close"):
+            # ضربدر: خروج از برنامه
+            if self._in_close(event):
+                self._menu_quit()
+            return
         if d["moved"]:
             # فقط جابه‌جا شد؛ کلیک محسوب نمی‌شود
             try:
@@ -212,6 +241,37 @@ class SaeedOverlay:
         if self.on_toggle is not None:
             try:
                 self.on_toggle()
+            except Exception:
+                pass
+
+    def _show_menu(self, event=None) -> None:
+        """منوی کلیک راست روی آیکون: مکث/ادامه و خروج از برنامه."""
+        if self.root is None:
+            return
+        try:
+            if self._menu is not None:
+                self._menu.destroy()
+            menu = tk.Menu(self.root, tearoff=0)
+            menu.add_command(label="مکث / ادامه", command=self._menu_toggle)
+            menu.add_separator()
+            menu.add_command(label="خروج از سعید", command=self._menu_quit)
+            self._menu = menu
+            menu.tk_popup(event.x_root if event is not None else self.root.winfo_x() + self.size,
+                          event.y_root if event is not None else self.root.winfo_y() + self.size)
+        except Exception:
+            pass
+
+    def _menu_toggle(self) -> None:
+        if self.on_toggle is not None:
+            try:
+                self.on_toggle()
+            except Exception:
+                pass
+
+    def _menu_quit(self) -> None:
+        if self.on_quit is not None:
+            try:
+                self.on_quit()
             except Exception:
                 pass
 
@@ -270,14 +330,6 @@ class SaeedOverlay:
             return
         now = time.monotonic()
         state = self._current_state(now)
-        if state == IDLE:
-            if self._shown:
-                try:
-                    self.root.withdraw()
-                except Exception:
-                    pass
-                self._shown = False
-            return
         try:
             if not self._shown:
                 self.root.deiconify()
@@ -303,6 +355,8 @@ class SaeedOverlay:
         cx = cy = size / 2.0
         main, light, dark = _COLORS.get(state, _COLORS[RECORDING])
         elapsed = now - self._state_since
+        # دکمهٔ ضربدر (خروج) در گوشهٔ بالا-راست آیکون
+        self._draw_close(c, size)
 
         if state == RECORDING:
             # موج‌های تپندهٔ بیرونی
@@ -358,6 +412,26 @@ class SaeedOverlay:
             c.create_rectangle(cx - 11, cy - 13, cx - 4, cy + 13, fill="white", outline="white")
             c.create_rectangle(cx + 4, cy - 13, cx + 11, cy + 13, fill="white", outline="white")
 
+        elif state == IDLE:
+            # آیکون همیشه‌روی‌صفحه: دایرهٔ خاکستری آرام با میکروفن سفید
+            self._circle(c, cx, cy, 28, main, dark)
+            c.create_oval(cx - 5, cy - 14, cx + 5, cy - 1, fill="white", outline="white")
+            c.create_arc(
+                cx - 10, cy - 8, cx + 10, cy + 6, start=180, extent=180,
+                style="arc", outline="white", width=2.5,
+            )
+            c.create_line(cx, cy + 6, cx, cy + 12, fill="white", width=2.5)
+            c.create_line(cx - 5, cy + 12, cx + 5, cy + 12, fill="white", width=2.5)
+
+    def _draw_close(self, c, size: int) -> None:
+        """دکمهٔ کوچک ضربدر در گوشهٔ بالا-راست دایره برای خاموش کردن برنامه."""
+        bx, by, r = size - 15.0, 15.0, 10.5
+        self._close_box = (bx, by, r + 2)
+        c.create_oval(bx - r, by - r, bx + r, by + r, fill="#1F2937", outline="white", width=1.5)
+        d = 3.6
+        c.create_line(bx - d, by - d, bx + d, by + d, fill="white", width=2.2, capstyle="round")
+        c.create_line(bx - d, by + d, bx + d, by - d, fill="white", width=2.2, capstyle="round")
+
     @staticmethod
     def _circle(c, cx: float, cy: float, r: float, fill: str, outline: str) -> None:
         # سایه/حلقهٔ بیرونی
@@ -370,6 +444,12 @@ class SaeedOverlay:
     def close(self) -> None:
         if not self.enabled or self.root is None:
             return
+        try:
+            if self._menu is not None:
+                self._menu.destroy()
+                self._menu = None
+        except Exception:
+            pass
         try:
             self.root.destroy()
         except Exception:

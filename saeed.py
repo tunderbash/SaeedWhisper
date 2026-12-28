@@ -426,6 +426,7 @@ class Recorder:
         self._lock = threading.Lock()
         self.capped = False
         self._warned_status = False
+        self._capture_rate = None
 
     @property
     def is_recording(self) -> bool:
@@ -452,9 +453,26 @@ class Recorder:
             self._frames.append(block)
             self._count += len(block)
 
+    def _pick_capture_rate(self, sd) -> int:
+        """نرخ ضبط را از خود دستگاه می‌پرسد.
+
+        بعضی میکروفن‌های لپ‌تاپ (Intel Smart Sound) روی ۱۶ کیلوهرتز صدای کاملاً
+        ساکت می‌دهند ولی روی نرخ طبیعی خودشان (۴۴۱۰۰/۴۸۰۰۰) درست کار می‌کنند؛
+        پس با نرخ خود دستگاه ضبط می‌کنیم و بعد در _process به ۱۶ کیلوهرتز می‌آوریم.
+        """
+        try:
+            info = sd.query_devices(self.device, "input") if self.device is not None else sd.query_devices(kind="input")
+            rate = int(round(float(info.get("default_samplerate") or 0)))
+            if rate > 0:
+                return rate
+        except Exception:
+            pass
+        return self.samplerate
+
     def start(self) -> None:
         import sounddevice as sd
 
+        rate = self._pick_capture_rate(sd)
         with self._lock:
             if self._stream is not None:
                 return
@@ -462,15 +480,37 @@ class Recorder:
             self._count = 0
             self.capped = False
             self._warned_status = False
-        stream = sd.InputStream(
-            samplerate=self.samplerate,
-            channels=1,
-            dtype="float32",
-            device=self.device,
-            callback=self._callback,
-            blocksize=int(self.samplerate * 0.05),
-        )
-        stream.start()
+            self._capture_rate = rate
+            self.samplerate = rate
+            self._max_samples = int(rate * self.max_seconds)
+        try:
+            stream = sd.InputStream(
+                samplerate=rate,
+                channels=1,
+                dtype="float32",
+                device=self.device,
+                callback=self._callback,
+                blocksize=int(rate * 0.05),
+            )
+            stream.start()
+        except Exception:
+            # اگر نرخ پیش‌فرض دستگاه نشد، با ۱۶ کیلوهرتز امتحان کن
+            if rate == SAMPLE_RATE:
+                raise
+            rate = SAMPLE_RATE
+            with self._lock:
+                self._capture_rate = rate
+                self.samplerate = rate
+                self._max_samples = int(rate * self.max_seconds)
+            stream = sd.InputStream(
+                samplerate=rate,
+                channels=1,
+                dtype="float32",
+                device=self.device,
+                callback=self._callback,
+                blocksize=int(rate * 0.05),
+            )
+            stream.start()
         with self._lock:
             self._stream = stream
 
@@ -526,8 +566,31 @@ def _preload_newer_msvc_runtime() -> str | None:
         return None
 
 
+def _ensure_runtime_dll_search_paths() -> None:
+    """در حالت exe، پوشهٔ کنار exe (و _MEIPASS) را اول مسیر جست‌وجوی DLL بگذار.
+
+    نسخهٔ جدید msvcp140.dll کنار exe کپی می‌شود تا ctranslate2 با MSVCP140
+    قدیمی ویندوز کرش نکند.
+    """
+    if os.name != "nt":
+        return
+    dirs = []
+    if getattr(sys, "frozen", False):
+        dirs.append(os.path.dirname(sys.executable))
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            dirs.append(meipass)
+    for d in dirs:
+        try:
+            if d and os.path.isdir(d):
+                _DLL_DIRS_KEPT.append(os.add_dll_directory(d))
+        except Exception:
+            pass
+
+
 def load_model(name: str = "small", device: str = "cpu", compute_type: str = "int8"):
     if device == "cpu" and os.name == "nt":
+        _ensure_runtime_dll_search_paths()
         _preload_newer_msvc_runtime()
     from faster_whisper import WhisperModel
 
@@ -1161,11 +1224,13 @@ def run(args: argparse.Namespace) -> int:
         return 1
 
     overlay = None
+    stop_event = threading.Event()
     if not args.no_overlay:
         try:
             from saeed_overlay import SaeedOverlay
 
             overlay = SaeedOverlay(pos_file=config_dir() / "overlay_pos.json")
+            overlay.on_quit = stop_event.set  # کلیک راست → خروج (برای حالت exe بدون کنسول)
         except Exception as exc:  # پنجرهٔ شناور نباید مانع کار اصلی شود
             print(f"⚠ آیکون شناور فعال نشد: {exc}")
 
@@ -1218,11 +1283,14 @@ def run(args: argparse.Namespace) -> int:
         print("   کلیک روی آیکون دایره‌ای = مکث/ادامه | کشیدن آیکون = جابه‌جایی")
     if pause_key:
         print(f"   میان‌بر مکث/ادامه: {pause_key}")
-    print("   خروج: Ctrl+C در همین پنجره")
+    if getattr(sys, "frozen", False):
+        print("   خروج: کلیک راست روی آیکون → «خروج از سعید» یا دکمهٔ ✕ روی آیکون")
+    else:
+        print("   خروج: Ctrl+C در همین پنجره")
     print("─" * 52)
     state = {"last_pos": None}
     try:
-        while True:
+        while not stop_event.is_set():
             if overlay is not None:
                 overlay.tick()
                 # پایش تغییر میان‌بر/تنظیمات در حال اجرا
@@ -1255,7 +1323,25 @@ def run(args: argparse.Namespace) -> int:
     return 0
 
 
+def _ensure_console_for_errors() -> None:
+    """در حالت exe بدون کنسول، خروجی را به فایل لاگ هدایت کن تا برای عیب‌یابی بماند."""
+    if os.name != "nt":
+        return
+    try:
+        if getattr(sys, "frozen", False):
+            log_path = config_dir() / "saeed.log"
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            fh = open(log_path, "a", encoding="utf-8", buffering=1)
+            if sys.stdout is None:
+                sys.stdout = fh
+            if sys.stderr is None:
+                sys.stderr = fh
+    except Exception:
+        pass
+
+
 def main(argv: list[str] | None = None) -> int:
+    _ensure_console_for_errors()
     configure_stdout()
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -1269,4 +1355,16 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except SystemExit:
+        raise
+    except Exception as exc:
+        # در exe بدون کنسول پیام خطا را به صورت پنجره نشان بده
+        try:
+            import ctypes
+
+            ctypes.windll.user32.MessageBoxW(None, f"{type(exc).__name__}: {exc}", "سعید — خطا", 0x10)
+        except Exception:
+            pass
+        raise

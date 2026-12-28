@@ -33,9 +33,11 @@ class OverlayTests(unittest.TestCase):
             self.ov.tick()
             time.sleep(0.02)
 
-    def test_idle_is_hidden(self):
+    def test_idle_is_shown_as_static_icon(self):
+        # آیکون همیشه روی صفحه است؛ در حالت عادی دایرهٔ خاکستری با میکروفن
         self.ov.tick()
-        self.assertFalse(self.ov._shown)
+        self.assertTrue(self.ov._shown)
+        self.assertGreater(len(self.ov.canvas.find_all()), 0)
 
     def test_recording_shows_and_draws(self):
         self.ov.set_state(so.RECORDING)
@@ -49,27 +51,31 @@ class OverlayTests(unittest.TestCase):
         self.assertTrue(self.ov._shown)
         self.assertGreater(len(self.ov.canvas.find_all()), 0)
 
-    def test_done_shows_then_hides(self):
+    def test_done_shows_then_returns_to_idle_icon(self):
         self.ov.set_state(so.DONE, hold=0.15)
         self._pump(0.08)
         self.assertTrue(self.ov._shown)
         self._pump(0.3)
-        self.assertFalse(self.ov._shown)
+        # بعد از تیک سبز، آیکون به حالت عادی برمی‌گردد و مخفی نمی‌شود
+        self.assertTrue(self.ov._shown)
+        self.assertEqual(self.ov._current_state(time.monotonic()), so.IDLE)
 
-    def test_error_shows_then_hides(self):
+    def test_error_shows_then_returns_to_idle_icon(self):
         self.ov.set_state(so.ERROR, hold=0.15)
         self._pump(0.08)
         self.assertTrue(self.ov._shown)
         self._pump(0.3)
-        self.assertFalse(self.ov._shown)
+        self.assertTrue(self.ov._shown)
+        self.assertEqual(self.ov._current_state(time.monotonic()), so.IDLE)
 
-    def test_idle_hides_immediately(self):
+    def test_idle_after_recording_keeps_icon(self):
         self.ov.set_state(so.RECORDING)
         self._pump(0.15)
         self.assertTrue(self.ov._shown)
         self.ov.set_state(so.IDLE)
         self.ov.tick()
-        self.assertFalse(self.ov._shown)
+        self.assertTrue(self.ov._shown)
+        self.assertEqual(self.ov._current_state(time.monotonic()), so.IDLE)
 
     def test_window_is_topmost_borderless_and_round(self):
         self.ov.set_state(so.RECORDING)

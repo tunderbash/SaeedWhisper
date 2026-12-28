@@ -18,3 +18,10 @@ models/
 saeed-history.txt
 history.json
 config.json
+saeed.log
+overlay_pos.json
+
+# خروجی ساخت exe
+build/
+dist/
+*.spec
