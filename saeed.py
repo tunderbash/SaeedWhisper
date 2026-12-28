@@ -929,6 +929,16 @@ class Saeed:
     def is_paused(self) -> bool:
         return self._paused
 
+    def overlay_click(self) -> None:
+        """کلیک روی گوی: در مکث → ادامه؛ در حال ضبط → توقف؛ در غیر این صورت → شروع ضبط."""
+        if self._paused:
+            self.toggle_pause()
+            return
+        if self._recording:
+            self.stop_recording()
+            return
+        self.start_recording()
+
     def toggle_pause(self) -> None:
         """کلیک روی آیکون شناور: مکث/ادامه. در مکث، برنامه روشن می‌ماند ولی
         ضبط جدید شروع نمی‌شود و آیکون آبی با علامت ⏸ روی صفحه می‌ماند."""
@@ -1358,8 +1368,9 @@ def run(args: argparse.Namespace) -> int:
         overlay=overlay,
     )
     if overlay is not None:
-        overlay.on_toggle = app.toggle_pause  # کلیک روی آیکون = مکث/ادامه
-        recorder.on_level = overlay.set_level  # آیکون با بلندی صدای کاربر واکنش نشان دهد
+        overlay.on_toggle = app.overlay_click  # کلیک روی گوی = شروع/توقف ضبط (یا ادامه از مکث)
+        overlay.on_pause = app.toggle_pause  # منوی راست‌کلیک → مکث/ادامه
+        recorder.on_level = overlay.set_level  # گوی با بلندی صدای کاربر واکنش نشان دهد
     listener = HotkeyListener(
         hotkey,
         on_press=app.start_recording,
