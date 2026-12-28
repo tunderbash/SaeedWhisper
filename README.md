@@ -90,6 +90,26 @@ A **floating glass orb on the desktop** (always on top of all windows) is always
 
 Settings are stored in `%APPDATA%\SaeedVoice\config.json` and the last 50 transcriptions in `%APPDATA%\SaeedVoice\history.json`.
 
+## OpenCode Desktop plugin (Skydive-style voice) 🧩
+
+`plugin/saeed-voice/` is an OpenCode V2 desktop plugin that turns Saeed into a talk-to-your-assistant orb inside the app:
+
+- **Hold `right ctrl`** (or click the floating orb) → speak → release: the transcript goes into the message composer.
+- **Voice conversation** (`mod+shift+space`, or `/saeed-talk` with a question typed in the composer): the plugin asks your active assistant session, reads the reply aloud in Persian/English, and listens again for the next turn.
+- **`/saeed`** / `mod+shift+v` toggles a quick recording; **`mod+shift+alt+v`** asks the text already typed in the composer and reads the answer.
+- A floating Liquid Glass orb in the bottom-right corner shows idle / recording (voice-reactive bars) / transcribing / thinking / speaking / done / error; the titlebar pill and composer pill show the same state.
+- A **سعید** side panel holds quick settings (talk vs. conversation mode, spoken replies, whisper model) and the last heard text/reply.
+
+It runs a warm Python worker (`plugin/saeed-voice/worker.py`, offline `faster-whisper` with silence gating and repeat-hallucination cleanup) and speaks with `edge-tts` (Persian Dilara / English Aria) through the host's `Audio` service, so replies are natural instead of the robotic OS voices. The voice session inherits the model currently picked in the composer.
+
+Try it without installing:
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\ai.opencode.desktop\opencode-desktop.exe" --plugin-dir "C:\Users\tunderbash\Desktop\SaeedVoice\plugin\saeed-voice"
+```
+
+Install: copy the `plugin/saeed-voice` folder to `~/.config/opencode/plugins/saeed-voice` (or add `{ "package": "C:\\Users\\tunderbash\\Desktop\\SaeedVoice\\plugin\\saeed-voice" }` under `"plugins"` in `opencode.json`) and approve it in Settings › Extensions › Plugins. Python 3 with `faster-whisper`, `numpy`, `edge_tts` and `keyboard` is required.
+
 ## Tests
 
 ```powershell

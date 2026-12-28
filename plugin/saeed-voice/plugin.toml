@@ -1,0 +1,16 @@
+#:schema ../plugin.schema.json
+id = "saeed-voice"
+name = "Saeed Voice"
+version = "1.0.0"
+contract = "1.22"
+description = "Talk to OpenCode: push-to-talk voice orb, offline Persian/English typing, spoken replies (Skydive-style)."
+entry = "init.js"
+capabilities = ["microphone", "process", "server-write", "windows"]
+
+[[stores]]
+name = "settings"
+scope = "global"
+
+[[stores]]
+name = "voice"
+scope = "global"
