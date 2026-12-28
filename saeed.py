@@ -429,6 +429,9 @@ class Recorder:
         self._capture_rate = None
         self._auto_device = None
         self._auto_rate = None
+        # اگر تنظیم شود، سطح لحظه‌ای صدا (۰..۱) را برای رسم آیکون می‌فرستد
+        self.on_level: Callable[[float], None] | None = None
+        self._peak_env = 0.0
 
     @property
     def is_recording(self) -> bool:
@@ -454,6 +457,25 @@ class Recorder:
                 self.capped = True
             self._frames.append(block)
             self._count += len(block)
+        cb = self.on_level
+        if cb is not None and len(block):
+            try:
+                rms = float(np.sqrt(np.mean(block.astype(np.float64) ** 2)))
+                # خودتنظیم (AGC): نسبت به بلندترین صدای اخیر سنجیده می‌شود تا
+                # میکروفن‌های کم‌صدای لپ‌تاپ هم اکولایزر را کامل حرکت دهند.
+                if rms > self._peak_env:
+                    self._peak_env = rms
+                else:
+                    self._peak_env = max(rms, self._peak_env * 0.93)
+                if rms < 3e-4:  # سکوت واقعی → صفر
+                    v = 0.0
+                else:
+                    floor = max(self._peak_env * 0.08, 3e-4)
+                    v = (rms - floor) / max(self._peak_env - floor, 1e-6)
+                    v = max(0.0, min(1.0, v)) ** 0.55
+                cb(v)
+            except Exception:
+                pass
 
     def _pick_capture_rate(self, sd) -> int:
         """نرخ ضبط را از خود دستگاه می‌پرسد.
@@ -563,6 +585,7 @@ class Recorder:
             self._count = 0
             self.capped = False
             self._warned_status = False
+            self._peak_env = 0.0
             self._capture_rate = rate
             self.samplerate = rate
             self._max_samples = int(rate * self.max_seconds)
@@ -1332,6 +1355,7 @@ def run(args: argparse.Namespace) -> int:
     )
     if overlay is not None:
         overlay.on_toggle = app.toggle_pause  # کلیک روی آیکون = مکث/ادامه
+        recorder.on_level = overlay.set_level  # آیکون با بلندی صدای کاربر واکنش نشان دهد
     listener = HotkeyListener(
         hotkey,
         on_press=app.start_recording,
