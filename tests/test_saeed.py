@@ -197,15 +197,26 @@ class TextAndHistoryTests(unittest.TestCase):
         self.assertEqual(saeed.transcribe_with_fallback(fake, "x.wav", "fa"), "Hello, world! سلام")
         self.assertEqual(calls, ["fa", None])
 
-    def test_transcribe_fallback_auto_only_once(self):
+    def test_transcribe_fallback_auto_persian_first(self):
         calls = []
 
         def fake(wav, lang):
             calls.append(lang)
-            return "hello"
+            return "سلام دنیا" if lang == "fa" else "hello"
+
+        # در حالت auto اول فارسی امتحان می‌شود و اگر فارسی بود همان کافی است
+        self.assertEqual(saeed.transcribe_with_fallback(fake, "x.wav", "auto"), "سلام دنیا")
+        self.assertEqual(calls, ["fa"])
+
+    def test_transcribe_fallback_auto_falls_back_to_english(self):
+        calls = []
+
+        def fake(wav, lang):
+            calls.append(lang)
+            return "hello" if lang is None else "Hello, world!"
 
         self.assertEqual(saeed.transcribe_with_fallback(fake, "x.wav", "auto"), "hello")
-        self.assertEqual(calls, [None])
+        self.assertEqual(calls, ["fa", None])
 
     def test_make_transcriber_uses_vad_only_when_available(self):
         seen = {}

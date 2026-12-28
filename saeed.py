@@ -708,15 +708,19 @@ def transcribe_with_fallback(
     wav_path: str | Path,
     language: str | None = "auto",
 ) -> str:
-    """زبان اصلی «auto» با تشخیص خودکار است (فارسی و انگلیسی کنار هم).
+    """حالت پیش‌فرض «auto»: فارسی اولویت اول است و انگلیسی زبان دوم.
 
-    اگر زبان دستی fa/en داده شود، اول با همان زبان خوانده می‌شود و اگر متن
-    عمدتاً فارسی نبود (مثلاً جملهٔ انگلیسی با اجبار fa)، با تشخیص خودکار دوباره
-    خوانده می‌شود تا انگلیسی درست دربیاید.
+    اول متن با اجبار فارسی (و راهنمای فارسی) خوانده می‌شود؛ اگر نتیجه
+    عمدتاً فارسی بود همان برمی‌گردد. اگر فارسی نبود (مثلاً جملهٔ انگلیسی)،
+    یک بار دیگر با تشخیص خودکار زبان خوانده می‌شود تا انگلیسی درست دربیاید.
     """
     lang = (language or "").strip().lower()
     if lang in ("", "auto"):
-        return clean_text(transcribe_fn(wav_path, None))
+        first = clean_text(transcribe_fn(wav_path, "fa"))
+        if first and persian_majority(first):
+            return first
+        second = clean_text(transcribe_fn(wav_path, None))
+        return second or first
     first = clean_text(transcribe_fn(wav_path, lang))
     if first and persian_majority(first):
         return first
