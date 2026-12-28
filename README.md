@@ -62,7 +62,7 @@ A **floating glass orb on the desktop** (always on top of all windows) is always
 | Paused | blue glass | ⏸ pause bars |
 
 - **✕ on the orb = quit the app completely.**
-- **Click the orb = pause/resume:** one click pauses (the **blue** ⏸ orb stays on screen); the app stays running but won't start new recordings. Click again to resume. You can also set a pause hotkey with `--pause-hotkey "f10"`.
+- **Click the orb = start/stop recording:** one click starts listening (red orb), click again to stop and transcribe; when paused (blue ⏸), a click resumes. Right-click the orb → menu with “Start / Stop”, “Pause / Resume”, “Exit Saeed”. You can also set a pause hotkey with `--pause-hotkey "f10"`.
 - **Drag the orb = move it:** grab it with the mouse and drop it anywhere; the position is saved to `%APPDATA%\SaeedVoice\overlay_pos.json` and restored next time. (A short click and a drag are told apart.)
 - **At idle the gray mic orb stays visible** (never hidden), adds nothing to the taskbar, and has no console window.
 - `--no-overlay` disables the orb.
