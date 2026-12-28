@@ -427,6 +427,8 @@ class Recorder:
         self.capped = False
         self._warned_status = False
         self._capture_rate = None
+        self._auto_device = None
+        self._auto_rate = None
 
     @property
     def is_recording(self) -> bool:
@@ -469,10 +471,91 @@ class Recorder:
             pass
         return self.samplerate
 
+    def _probe_level(self, sd, dev, rate, seconds=0.22) -> float:
+        """سطح صدای یک دستگاه ورودی را در مدت کوتاه اندازه می‌گیرد (RMS)."""
+        import numpy as np
+
+        chunks = []
+
+        def cb(indata, frames, ti, status):
+            chunks.append(indata[:, 0].copy())
+
+        try:
+            with sd.InputStream(
+                samplerate=rate, channels=1, dtype="float32", device=dev,
+                callback=cb, blocksize=int(rate * 0.05),
+            ):
+                time.sleep(seconds)
+        except Exception:
+            return -1.0
+        if not chunks:
+            return -1.0
+        a = np.concatenate(chunks).astype("float64")
+        return float(np.sqrt(np.mean(a * a)))
+
+    def _choose_device(self, sd) -> tuple[int | None, int]:
+        """انتخاب خودکار بهترین میکروفن (و نرخ ضبطش).
+
+        بعضی میکروفن‌های لپ‌تاپ (مثل Intel Smart Sound) به‌صورت پیش‌فرض
+        سکوت مطلق می‌دهند یا روی نرخ ۱۶ کیلوهرتز کار نمی‌کنند؛ اینجا همهٔ
+        دستگاه‌های ورودی برای لحظه‌ای باز می‌شوند و آن که واقعاً صدا می‌دهد
+        انتخاب می‌شود. دستگاه‌های لوپ‌بک (PC Speaker/Stereo Mix) آخر از همه
+        انتخاب می‌شوند تا میکروفن واقعی اولویت داشته باشد.
+        """
+        try:
+            devices = list(sd.query_devices())
+        except Exception:
+            return None, SAMPLE_RATE
+        candidates = []
+        for idx, info in enumerate(devices):
+            if int(info.get("max_input_channels", 0)) <= 0:
+                continue
+            name = str(info.get("name", ""))
+            is_loopback = any(k in name.lower() for k in ("pc speaker", "stereo mix", "what u hear", "loopback"))
+            default_rate = int(round(float(info.get("default_samplerate") or 0))) or SAMPLE_RATE
+            rates = []
+            for r in (default_rate, SAMPLE_RATE, 48000, 44100):
+                if r and r not in rates:
+                    rates.append(r)
+            best_rms = -1.0
+            best_rate = None
+            for r in rates:
+                rms = self._probe_level(sd, idx, r)
+                if rms >= 0 and rms > best_rms:
+                    best_rms = rms
+                    best_rate = r
+                if best_rms > 0.0005:
+                    break  # همین کافی است؛ زودتر برو سراغ بعدی
+            if best_rate is not None:
+                # امتیاز: میکروفن واقعی اول، بعد سطح صدا
+                score = (0 if is_loopback else 1, best_rms)
+                candidates.append((score, idx, best_rate, name, best_rms))
+        if not candidates:
+            return None, SAMPLE_RATE
+        candidates.sort(key=lambda c: c[0], reverse=True)
+        _score, idx, rate, name, rms = candidates[0]
+        self.log(f"🎤 میکروفن انتخاب شد: [{idx}] {name} ({(20 * __import__('math').log10(rms + 1e-9)):.0f} dB)")
+        return idx, rate
+
+    def preselect(self) -> None:
+        """انتخاب میکروفن سالم را از قبل (هنگام شروع برنامه) انجام می‌دهد تا
+        اولین ضبط معطل نشود."""
+        if self.device is not None or self._auto_device is not None:
+            return
+        try:
+            import sounddevice as sd
+
+            self._auto_device, self._auto_rate = self._choose_device(sd)
+        except Exception:
+            self._auto_device, self._auto_rate = None, None
+
     def start(self) -> None:
         import sounddevice as sd
 
-        rate = self._pick_capture_rate(sd)
+        if self.device is None and self._auto_device is None:
+            self._auto_device, self._auto_rate = self._choose_device(sd)
+        dev = self.device if self.device is not None else self._auto_device
+        rate = self._auto_rate if (self.device is None and self._auto_rate) else self._pick_capture_rate(sd)
         with self._lock:
             if self._stream is not None:
                 return
@@ -488,7 +571,7 @@ class Recorder:
                 samplerate=rate,
                 channels=1,
                 dtype="float32",
-                device=self.device,
+                device=dev,
                 callback=self._callback,
                 blocksize=int(rate * 0.05),
             )
@@ -506,7 +589,7 @@ class Recorder:
                 samplerate=rate,
                 channels=1,
                 dtype="float32",
-                device=self.device,
+                device=dev,
                 callback=self._callback,
                 blocksize=int(rate * 0.05),
             )
@@ -1222,6 +1305,10 @@ def run(args: argparse.Namespace) -> int:
     except Exception as exc:
         print(f"✗ ساخت ضبط‌کننده نشد: {exc}")
         return 1
+    try:
+        recorder.preselect()  # انتخاب خودکار میکروفن سالم قبل از اعلام آماده‌بودن
+    except Exception:
+        pass
 
     overlay = None
     stop_event = threading.Event()

@@ -421,6 +421,7 @@ class SaeedFlowTests(unittest.TestCase):
                           overlay=ov)
         app.start_recording()
         app.toggle_pause()
+        app.wait(5)
         app.start_recording()  # در مکث نباید وضعیت آیکون عوض شود
         self.assertEqual(ov.states[-1], "paused")
         app.toggle_pause()
